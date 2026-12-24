@@ -1,69 +1,134 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Brand } from "@/app/components/brand";
+import { RiceFieldIllustration } from "@/app/components/illustrations";
+import { useLiff } from "@/app/components/liff-provider";
+import { ApiError, clearAuthToken, loginWithLine, saveAuthToken } from "@/app/lib/backend";
+
+const continueToRegisterKey = "boonplook_continue_to_register";
+
+export default function LoginPage() {
+  const router = useRouter();
+  const { isReady, lineUserId, lineIdToken, lineProfile, error: liffError, login, reconnect } = useLiff();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [tokenExpired, setTokenExpired] = useState(false);
+  const attemptedToken = useRef<string | null>(null);
+
+  const authenticate = useCallback(async () => {
+    if (!lineUserId || !lineIdToken) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await loginWithLine(lineUserId, lineIdToken);
+      if (result.registered === false) {
+        clearAuthToken();
+        router.replace("/register");
+        return;
+      }
+      saveAuthToken(result.token);
+      router.replace("/profile");
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.message === "LINE ID token expired") {
+        setError("เซสชัน LINE หมดอายุ กรุณาโหลดหน้าใหม่เพื่อเชื่อมต่ออีกครั้ง");
+        setTokenExpired(true);
+      } else {
+        setError(cause instanceof Error ? cause.message : "เข้าสู่ระบบไม่สำเร็จ");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }, [lineIdToken, lineUserId, router]);
+
+  useEffect(() => {
+    if (
+      !lineUserId ||
+      !lineIdToken ||
+      window.sessionStorage.getItem(continueToRegisterKey) !== "true" ||
+      attemptedToken.current === lineIdToken
+    ) {
+      return;
+    }
+    window.sessionStorage.removeItem(continueToRegisterKey);
+    attemptedToken.current = lineIdToken;
+    void authenticate();
+  }, [authenticate, lineIdToken, lineUserId]);
+
+  async function handleLogin() {
+    setError(null);
+    setTokenExpired(false);
+    setBusy(true);
+    try {
+      if (lineUserId && lineIdToken && lineProfile) {
+        attemptedToken.current = lineIdToken;
+        await authenticate();
+        return;
+      }
+      window.sessionStorage.setItem(continueToRegisterKey, "true");
+      await login();
+    } catch (cause) {
+      window.sessionStorage.removeItem(continueToRegisterKey);
+      setError(cause instanceof Error ? cause.message : "ไม่สามารถเชื่อมต่อ LINE ได้");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleReconnect() {
+    setError(null);
+    setBusy(true);
+    try {
+      window.sessionStorage.setItem(continueToRegisterKey, "true");
+      await reconnect();
+    } catch (cause) {
+      window.sessionStorage.removeItem(continueToRegisterKey);
+      setTokenExpired(false);
+      setError(cause instanceof Error ? cause.message : "ไม่สามารถเชื่อมต่อ LINE ใหม่ได้");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const statusMessage = liffError
+    ? null
+    : !isReady
+      ? "กำลังเชื่อมต่อ LINE..."
+      : lineProfile
+        ? `เชื่อมต่อ LINE แล้วในชื่อ ${lineProfile.displayName} กดปุ่มเพื่อตรวจสอบบัญชี`
+        : "เชื่อมต่อบัญชี LINE เพื่อเข้าสู่ระบบ";
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+    <main className="app-frame login-page">
+      <header className="login-header">
+        <Brand />
+        <h1>ยินดีต้อนรับสู่บุญปลูก</h1>
+        <p>ผู้ช่วยเกษตรอัจฉริยะบน LINE</p>
+      </header>
+
+      <div className="illustration-wrap">
+        <RiceFieldIllustration />
+      </div>
+
+      <footer className="login-footer">
+        {(error || liffError) && (
+          <p className="form-message error-message" role="alert">
+            {error || liffError}
           </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+        )}
+        {tokenExpired && (
+          <button className="button button-outline" type="button" onClick={handleReconnect} disabled={busy}>
+            เชื่อมต่อ LINE ใหม่
+          </button>
+        )}
+        {busy && <p className="status-message" role="status">กำลังตรวจสอบบัญชีกับระบบ...</p>}
+        <button className="button button-primary line-login-button" type="button" onClick={handleLogin} disabled={!isReady || busy}>
+          <span className="line-mark" aria-hidden="true">LINE</span>
+          {busy ? "กำลังเชื่อมต่อ..." : "เข้าสู่ระบบด้วย LINE"}
+        </button>
+        {statusMessage && <p className="login-note">{statusMessage}</p>}
+      </footer>
+    </main>
   );
 }
